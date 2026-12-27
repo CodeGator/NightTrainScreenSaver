@@ -1,7 +1,7 @@
 # NightTrainScreenSaver
 
 A screen saver for Windows, written in Rust: the view from a train window at night, with mountains, villages and telegraph poles
-going by, and now and then rain on the glass. Each monitor is a window of its own.
+going by, and now and then rain on the glass. The train is on the main monitor; any others go dark.
 
 <p align="center">
   <a href="https://github.com/CodeGator/NightTrainScreenSaver/actions/workflows/check.yml?query=branch%3Amain"><img alt="Check status" src="https://img.shields.io/github/actions/workflow/status/CodeGator/NightTrainScreenSaver/check.yml?branch=main&style=flat-square&label=check&labelColor=16222c&logo=github&logoColor=white"></a>
@@ -42,7 +42,7 @@ The installer is not code-signed, so Windows may warn before running it.
 
 | Switch | Does |
 | --- | --- |
-| `/s` | Run full screen on every monitor |
+| `/s` | Run full screen: the train on the main monitor, the others dark |
 | `/p <handle>` | Draw in the preview box |
 | `/c` or none | Show the settings |
 | `/x` or `/w` | Remove the Run key entry that older versions added |

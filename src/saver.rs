@@ -23,6 +23,12 @@ const CLASS: &str = "NightTrainScreenSaver";
 /// Mouse movement, in pixels, that is taken to be on purpose.
 const NUDGE: i32 = 8;
 
+/// What a window keeps in its user data, besides 0 for the picture on the main monitor.
+/// The preview box, which ignores input.
+const PREVIEW: isize = 1;
+/// A monitor that is only dark.
+const DARK: isize = 2;
+
 /// Set once the user has asked for the screen back.
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -179,7 +185,10 @@ pub fn run(options: &Options, turn: &Turn) -> Result<(), String> {
         .map_or_else(|| sides(&monitors[0]), sides);
     let world = clock_seed();
 
+    // The train is on the main monitor only. The others go dark, but still take part in waking
+    // the saver.
     let mut displays = Vec::new();
+    let mut dark = Vec::new();
     for &bounds in &monitors {
         let window = create(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -187,17 +196,31 @@ pub fn run(options: &Options, turn: &Turn) -> Result<(), String> {
             bounds,
             null_mut(),
         )?;
-        let place = Place::of(main, sides(&bounds));
-        displays.push(Display::new(&gpu, options, window, world, place)?);
+        if sides(&bounds) == main && displays.is_empty() {
+            displays.push(Display::new(&gpu, options, window, world, Place::MAIN)?);
+        } else {
+            // SAFETY: The window is our own, and the value is a flag, not a pointer.
+            unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, DARK) };
+            dark.push(window);
+        }
     }
-    for display in &displays {
+    for window in displays
+        .iter()
+        .map(|d| d.window)
+        .chain(dark.iter().copied())
+    {
         // SAFETY: A handle that is stale or null only makes the call fail.
-        unsafe { ShowWindow(display.window, SW_SHOW) };
+        unsafe { ShowWindow(window, SW_SHOW) };
     }
     if let Some(display) = displays.first() {
         take_focus(display.window);
     }
-    play(&gpu, displays, options, Some(turn))
+    let played = play(&gpu, displays, options, Some(turn));
+    for window in dark {
+        // SAFETY: A handle that is stale or null only makes the call fail.
+        unsafe { ShowWindow(window, SW_HIDE) };
+    }
+    played
 }
 
 /// Brings a window to the front and gives it the keyboard. Windows refuses
@@ -229,7 +252,7 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
     let window = create(0, WS_CHILD | WS_VISIBLE, bounds, parent)?;
     // Marks the window as one that ignores input.
     // SAFETY: The window is our own, and the value is a flag, not a pointer.
-    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 1) };
+    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, PREVIEW) };
     let display = Display::new(&gpu, options, window, clock_seed(), Place::MAIN)?;
     let played = play(&gpu, vec![display], options, None);
     // The preview box can go at any moment, and failing to draw in it as it
@@ -455,8 +478,15 @@ unsafe extern "system" fn window_proc(
     // SAFETY: These are the arguments Windows passed to the window procedure. The pointers given to
     // the calls inside are to locals.
     unsafe {
-        let preview = GetWindowLongPtrW(window, GWLP_USERDATA) != 0;
+        let kind = GetWindowLongPtrW(window, GWLP_USERDATA);
+        let preview = kind == PREVIEW;
         match message {
+            WM_ERASEBKGND if kind == DARK => {
+                let mut area = RECT::default();
+                GetClientRect(window, &mut area);
+                FillRect(wparam as HDC, &area, GetStockObject(BLACK_BRUSH));
+                return 1;
+            }
             // Leave whatever is there until the first frame is drawn.
             WM_ERASEBKGND => return 1,
             WM_PAINT => {
